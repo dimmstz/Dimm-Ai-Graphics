@@ -1,43 +1,57 @@
 # DIMM AI Graphics
 
-Kotlin-first Android graphics research project. Native C++20 is reserved for performance-critical processing and future Vulkan compute/rendering backends.
+Android game-library launcher and mobile graphics research project. Kotlin + Jetpack Compose provides the installed-app library and launch flow; native C++20/JNI probes Vulkan GPU capabilities and is the foundation for future image-processing experiments.
 
-## Current milestone — 0.2.0 foundation
+## Milestone 0.3.0 — Game Library
 
-- Android application built with Kotlin and Jetpack Compose.
-- Responsive dark dashboard for compact Android screens.
-- Native C++20/JNI Vulkan probe.
-- GPU vendor/family identification for Qualcomm Adreno, ARM Mali, PowerVR and other vendors where Vulkan reports a known vendor/device name.
-- Reports Vulkan API/driver versions, device count, graphics/compute queue availability, texture dimension limit and selected compute limits/features.
-- Hardware profile selector for Leve, Equilibrado and Pesado (configuration labels only at this stage).
-- CI pins JDK 17, Gradle 8.9, Android SDK 35, NDK 27.2.12479018 and CMake 3.22.1.
-- Debug APK is published as a GitHub Actions artifact when the workflow succeeds.
+- Scans installed launchable applications using Android package visibility.
+- Identifies apps whose Android manifest category is `CATEGORY_GAME`.
+- Shows the real installed application icon and label.
+- Launches the selected application through its Android launcher intent.
+- Includes Games, All Apps and Favorites filters, text search, refresh and persistent favorites.
+- Premium dark interface with custom DIMM launcher icon.
+- Native Vulkan capability probe remains available and reports GPU/vendor/API/queue details.
+- CI builds a debug APK using pinned JDK 17, Gradle 8.9, Android SDK 35, NDK 27.2.12479018 and CMake 3.22.1.
+
+## Graphics integration status — important
+
+The current launcher opens the original installed game. It does **not** yet alter the game's rendered frames.
+
+A normal third-party Android app cannot silently replace another app's Vulkan/OpenGL renderer, inject arbitrary shaders, change its internal render resolution, or guarantee higher FPS. Android package visibility and launching are ordinary app capabilities; cross-process rendering modification is not.
+
+Real per-game post-processing needs a supported integration path, such as:
+- an integration built into the game or its engine;
+- an Android/OEM graphics-driver or Game Mode interface with permission to control that title;
+- a compatible system graphics layer installed and enabled through supported developer/system mechanisms;
+- a privileged/rooted environment with device-specific Vulkan layer support.
+
+A MediaProjection screen capture can capture displayed content only after user consent. It is a separate, higher-latency capture pipeline and does not modify the game's original rendering. It is not represented here as game-frame injection.
 
 ## Current limitations
 
-- Super Resolution and Adaptive Sharpening controls are explicitly experimental UI placeholders. No upscaling or sharpening shader is connected yet.
-- No game interception, frame injection, temporal reconstruction or frame generation is implemented.
-- Vulkan capability detection does not itself prove that a device can sustain a particular game workload; benchmark and thermal validation are still required.
-- A regular Android application cannot transparently replace the renderer or inject post-processing into arbitrary third-party games. System-wide enhancement requires privileged OS/vendor integration, supported game APIs, or a compatible graphics layer. Screen capture alone is not an equivalent low-latency rendering path.
+- Vulkan probe is capability detection, not a game renderer.
+- No frame interception, Vulkan layer injection, temporal reconstruction, upscaling, sharpening or frame generation is connected to third-party games.
+- The Favorites list and game launching are functional; the graphics pipeline is still research work.
+- Game discovery depends on Android package visibility and whether the game exposes a launcher activity. Some games may not declare the Android game category and will appear under **Todos** instead of **Jogos**.
+- Performance and thermal behavior must be validated on real Adreno and Mali devices.
 
 ## Roadmap
 
-1. Benchmark harness with GPU timing, thermal/power telemetry and repeatable workloads.
-2. Standalone image-processing pipeline with deterministic input/output test images.
-3. Vulkan compute backend and device-specific feature checks.
-4. Spatial upscaling and edge-adaptive sharpening, measured against quality/performance baselines.
-5. Temporal reconstruction only when valid motion vectors and frame history are available.
-6. Adreno and Mali device validation, beginning with lower-end hardware.
-7. Per-game integrations where technically and legally supported.
+1. Validate game discovery and launch behavior across Android 10–16.
+2. Add per-device Vulkan benchmark workloads and GPU/thermal telemetry.
+3. Implement a standalone Vulkan image-processing pipeline with test inputs and measurable quality/performance results.
+4. Investigate supported per-game graphics-layer integrations for specific Android devices.
+5. Implement spatial upscaling and edge-adaptive sharpening only in a pipeline that receives frames legitimately.
+6. Validate Adreno and Mali separately, beginning with lower-end devices.
 
 ## Build
 
 Requirements: JDK 17, Android SDK 35, Android NDK 27.2.12479018 and CMake 3.22.1.
 
-Run:
-
 ```bash
 gradle --no-daemon assembleDebug
 ```
 
-The APK is generated at `app/build/outputs/apk/debug/app-debug.apk`.
+APK: `app/build/outputs/apk/debug/app-debug.apk`.
+
+The launcher requests `QUERY_ALL_PACKAGES` because discovering installed games and launchable apps is its core functionality. Distribution through Google Play would be subject to Google's package-visibility policy review.
