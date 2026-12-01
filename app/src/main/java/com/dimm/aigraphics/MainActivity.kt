@@ -1,5 +1,6 @@
 package com.dimm.aigraphics
 
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -18,14 +19,29 @@ private val SurfaceDark = Color(0xFF121927)
 private val Accent = Color(0xFF8B6CFF)
 
 class MainActivity : ComponentActivity() {
+    private external fun nativeGpuInfo(): String
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { DimmGraphicsApp() }
+        val soc = if (Build.VERSION.SDK_INT >= 31) Build.SOC_MODEL else Build.HARDWARE
+        val gpu = if (nativeEngineReady) {
+            runCatching { nativeGpuInfo() }.getOrElse { "Falha na consulta Vulkan: ${it.javaClass.simpleName}" }
+        } else {
+            "Biblioteca nativa indisponível"
+        }
+        setContent { DimmGraphicsApp(deviceInfo = "${Build.MANUFACTURER} ${Build.MODEL} · SoC $soc", gpuInfo = gpu) }
+    }
+
+    companion object {
+        private val nativeEngineReady: Boolean = runCatching {
+            System.loadLibrary("dimm_graphics")
+            true
+        }.getOrDefault(false)
     }
 }
 
 @Composable
-private fun DimmGraphicsApp() {
+private fun DimmGraphicsApp(deviceInfo: String, gpuInfo: String) {
     var profile by remember { mutableStateOf("Equilibrado") }
     var superResolution by remember { mutableStateOf(true) }
     var sharpening by remember { mutableStateOf(true) }
@@ -40,10 +56,9 @@ private fun DimmGraphicsApp() {
                 }
                 Card(colors = CardDefaults.cardColors(containerColor = SurfaceDark), shape = RoundedCornerShape(20.dp)) {
                     Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("DEVICE PROFILE", color = Color.LightGray, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                        Text("Hardware discovery pending", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                        Text("GPU, Vulkan driver and compute capabilities will be detected in the next engine milestone.",
-                            color = Color.LightGray, fontSize = 13.sp)
+                        Text("DEVICE & GPU", color = Color.LightGray, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text(deviceInfo, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        Text(gpuInfo, color = Color.LightGray, fontSize = 12.sp)
                     }
                 }
                 Text("RENDERING PROFILE", color = Color.LightGray, fontSize = 11.sp, fontWeight = FontWeight.Bold)
