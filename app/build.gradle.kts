@@ -6,6 +6,7 @@ plugins {
 android {
     namespace = "com.dimm.aigraphics"
     compileSdk = 35
+    ndkVersion = "27.2.12479018"
     defaultConfig {
         applicationId = "com.dimm.aigraphics"
         minSdk = 26
