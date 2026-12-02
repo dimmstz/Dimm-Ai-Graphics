@@ -110,7 +110,7 @@ private fun GraphicsLabScreen(onBack: () -> Unit) {
                 Column(Modifier.fillMaxWidth().padding(15.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("FILTRO ESPACIAL NATIVO", color = Color(0xFF52D6D0), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                     Text("Nitidez adaptável", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                    Text("Processa pixels da imagem selecionada usando C++/JNI. Não altera jogos ou outros aplicativos.", color = LabMuted, fontSize = 12.sp)
+                    Text("Processa a imagem no Vulkan Compute da GPU quando disponível; em caso de falha, usa o filtro C++ na CPU. Não altera jogos ou outros aplicativos.", color = LabMuted, fontSize = 12.sp)
                     Text("Perfil de processamento", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         listOf("Leve" to 0.20f, "Equilibrado" to 0.45f, "Intenso" to 0.75f).forEach { (name, value) ->
@@ -155,7 +155,7 @@ private fun GraphicsLabScreen(onBack: () -> Unit) {
                                     if (result.isSuccess) {
                                         processed = result.getOrThrow().first
                                         elapsedMs = result.getOrThrow().second
-                                        status = "Processamento concluído em ${elapsedMs} ms."
+                                        status = "Processamento concluído em ${elapsedMs} ms · ${NativeImageProcessor.nativeLastBackend()}."
                                     } else {
                                         status = "Falha no processamento: ${result.exceptionOrNull()?.message ?: "erro nativo"}"
                                     }
@@ -179,7 +179,7 @@ private fun GraphicsLabScreen(onBack: () -> Unit) {
                 Column(Modifier.fillMaxWidth().padding(15.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("DESEMPENHO NATIVO", color = Color(0xFF52D6D0), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                     Text("Benchmark do processador", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                    Text("Mede o filtro C++ real em uma imagem de teste 512 × 512. Não é uma medição de FPS de jogos nem um teste de desempenho da GPU.", color = LabMuted, fontSize = 11.sp)
+                    Text("Mede o backend real selecionado (Vulkan Compute ou fallback C++) em uma imagem 512 × 512. Não é FPS de jogos.", color = LabMuted, fontSize = 11.sp)
                     Text(benchmarkResult, color = Color.White, fontSize = 12.sp)
                     OutlinedButton(
                         onClick = {
@@ -206,7 +206,7 @@ private fun GraphicsLabScreen(onBack: () -> Unit) {
                                         }.sorted()
                                         val median = samples[samples.size / 2].coerceAtLeast(1L)
                                         val mpix = (width.toDouble() * height / 1_000_000.0) / (median / 1000.0)
-                                        "CPU nativa C++: ${"%.2f".format(java.util.Locale.US, mpix)} MPixels/s · mediana ${median} ms (5 execuções)."
+                                        "${NativeImageProcessor.nativeLastBackend()}: ${"%.2f".format(java.util.Locale.US, mpix)} MPixels/s · mediana ${median} ms (5 execuções)."
                                     }
                                 }
                                 benchmarkResult = result.getOrElse { "Benchmark falhou: ${it.message ?: "erro nativo"}" }
