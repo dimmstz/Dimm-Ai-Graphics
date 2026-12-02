@@ -110,7 +110,18 @@ private fun GraphicsLabScreen(onBack: () -> Unit) {
                     Text("FILTRO ESPACIAL NATIVO", color = Color(0xFF52D6D0), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                     Text("Nitidez adaptável", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                     Text("Processa pixels da imagem selecionada usando C++/JNI. Não altera jogos ou outros aplicativos.", color = LabMuted, fontSize = 12.sp)
-                    Text("Intensidade: ${(strength * 100).toInt()}%", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Perfil de processamento", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("Leve" to 0.20f, "Equilibrado" to 0.45f, "Intenso" to 0.75f).forEach { (name, value) ->
+                            FilterChip(
+                                selected = kotlin.math.abs(strength - value) < 0.001f,
+                                onClick = { strength = value },
+                                label = { Text(name, fontSize = 10.sp) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                    Text("Intensidade personalizada: ${(strength * 100).toInt()}%", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     Slider(value = strength, onValueChange = { strength = it }, valueRange = 0f..1f)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = { pickImage.launch("image/*") }, enabled = !busy, modifier = Modifier.weight(1f)) {
