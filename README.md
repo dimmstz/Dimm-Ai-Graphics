@@ -63,4 +63,4 @@ The Graphics Lab now includes a Vulkan 1.0 compute implementation for the 3×3 G
 
 The processing screen reports the backend used by the most recent operation. GPU capability detection alone is not treated as proof that the compute filter ran. This feature processes DIMM-owned image buffers only; it does not inject into games or modify other apps.
 
-Build prerequisites for the native target: Android NDK 27.2.12479018, CMake 3.22.1, Python 3, and `glslang-tools` (`glslangValidator`). The GitHub Actions workflow installs the shader compiler before Gradle assembles the APK.
+Build prerequisites for the native target: Android NDK 27.2.12479018, CMake 3.22.1, Python 3, `glslang-tools` (`glslangValidator`), and `spirv-tools` (`spirv-val`). The GitHub Actions workflow compiles the shader, validates the generated SPIR-V for Vulkan 1.0, and then assembles the APK. A successful CI build validates compilation and packaging; runtime GPU execution still requires testing on a physical Android device and driver.
