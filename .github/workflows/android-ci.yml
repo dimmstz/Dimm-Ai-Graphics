@@ -21,7 +21,7 @@ jobs:
           distribution: temurin
           java-version: "17"
       - name: Install shader compiler
-        run: sudo apt-get update && sudo apt-get install -y glslang-tools
+        run: sudo apt-get update && sudo apt-get install -y glslang-tools spirv-tools
       - name: Install Android command-line tools
         run: |
           mkdir -p "$ANDROID_HOME/cmdline-tools"
