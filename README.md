@@ -55,3 +55,12 @@ gradle --no-daemon assembleDebug
 APK: `app/build/outputs/apk/debug/app-debug.apk`.
 
 The launcher requests `QUERY_ALL_PACKAGES` because discovering installed games and launchable apps is its core functionality. Distribution through Google Play would be subject to Google's package-visibility policy review.
+
+
+## Vulkan Compute — image lab
+
+The Graphics Lab now includes a Vulkan 1.0 compute implementation for the 3×3 Gaussian unsharp-mask filter. The compute shader is compiled from `app/src/main/cpp/shaders/sharpen.comp` with `glslangValidator` during the native build and embedded as SPIR-V. The app attempts GPU compute for images opened inside DIMM and falls back to the C++ CPU reference filter if Vulkan instance/device/queue/buffer/pipeline execution is unavailable.
+
+The processing screen reports the backend used by the most recent operation. GPU capability detection alone is not treated as proof that the compute filter ran. This feature processes DIMM-owned image buffers only; it does not inject into games or modify other apps.
+
+Build prerequisites for the native target: Android NDK 27.2.12479018, CMake 3.22.1, Python 3, and `glslang-tools` (`glslangValidator`). The GitHub Actions workflow installs the shader compiler before Gradle assembles the APK.
