@@ -267,6 +267,11 @@ static bool runVulkanSharpen(const std::vector<jint>& source, int width, int hei
         VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
         begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         if (!vkCheck(vkBeginCommandBuffer(command, &begin))) break;
+        VkMemoryBarrier hostToCompute{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+        hostToCompute.srcAccessMask = VK_ACCESS_HOST_WRITE_BIT;
+        hostToCompute.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+        vkCmdPipelineBarrier(command, VK_PIPELINE_STAGE_HOST_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                             0, 1, &hostToCompute, 0, nullptr, 0, nullptr);
         vkCmdBindPipeline(command, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
         vkCmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_COMPUTE, pipelineLayout, 0, 1, &descriptorSet, 0, nullptr);
         struct Params { uint32_t width; uint32_t height; float strength; } params{
@@ -274,6 +279,11 @@ static bool runVulkanSharpen(const std::vector<jint>& source, int width, int hei
         vkCmdPushConstants(command, pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(params), &params);
         vkCmdDispatch(command, (static_cast<uint32_t>(width) + 15u) / 16u,
                       (static_cast<uint32_t>(height) + 15u) / 16u, 1);
+        VkMemoryBarrier computeToHost{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+        computeToHost.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+        computeToHost.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+        vkCmdPipelineBarrier(command, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_HOST_BIT,
+                             0, 1, &computeToHost, 0, nullptr, 0, nullptr);
         if (!vkCheck(vkEndCommandBuffer(command))) break;
         VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
         submit.commandBufferCount = 1; submit.pCommandBuffers = &command;
@@ -320,14 +330,15 @@ Java_com_dimm_aigraphics_NativeImageProcessor_nativeSharpenArgb(
     if (env->ExceptionCheck()) return nullptr;
 
     std::vector<jint> output;
-    if (runVulkanSharpen(source, width, height, strength, output)) {
+    const bool usedVulkan = runVulkanSharpen(source, width, height, strength, output);
+    if (usedVulkan) {
         setBackend("Vulkan Compute (GPU)");
     } else {
         output = source;
         setBackend("C++ CPU (fallback Vulkan indisponível/falhou)");
     }
     const float amount = std::clamp(static_cast<float>(strength), 0.0f, 1.0f);
-    if (amount > 0.001f && output.size() == source.size() && gLastBackend.find("CPU") != std::string::npos) {
+    if (!usedVulkan && amount > 0.001f) {
         auto channel = [](jint pixel, int shift) -> float {
             return static_cast<float>((static_cast<uint32_t>(pixel) >> shift) & 0xFFu);
         };
