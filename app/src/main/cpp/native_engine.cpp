@@ -6,6 +6,9 @@
 #include <vector>
 #include <algorithm>
 #include <cstdint>
+#include <cstring>
+#include <mutex>
+#include "sharpen_spv.h"
 
 #define LOG_TAG "DIMM-AI-Graphics"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
@@ -110,6 +113,195 @@ Java_com_dimm_aigraphics_MainActivity_nativeGpuInfo(JNIEnv* env, jobject) {
 }
 
 
+
+static std::mutex gBackendMutex;
+static std::string gLastBackend = "Ainda não executado";
+static void setBackend(const std::string& value) {
+    std::lock_guard<std::mutex> lock(gBackendMutex);
+    gLastBackend = value;
+}
+static bool vkCheck(VkResult result) { return result == VK_SUCCESS; }
+
+static bool runVulkanSharpen(const std::vector<jint>& source, int width, int height,
+                             float strength, std::vector<jint>& output) {
+    const VkDeviceSize bytes = static_cast<VkDeviceSize>(source.size()) * sizeof(uint32_t);
+    if (bytes == 0 || bytes > 256ull * 1024ull * 1024ull) return false;
+
+    VkInstance instance = VK_NULL_HANDLE;
+    VkDevice device = VK_NULL_HANDLE;
+    VkBuffer inputBuffer = VK_NULL_HANDLE, outputBuffer = VK_NULL_HANDLE;
+    VkDeviceMemory inputMemory = VK_NULL_HANDLE, outputMemory = VK_NULL_HANDLE;
+    VkShaderModule shader = VK_NULL_HANDLE;
+    VkDescriptorSetLayout setLayout = VK_NULL_HANDLE;
+    VkPipelineLayout pipelineLayout = VK_NULL_HANDLE;
+    VkPipeline pipeline = VK_NULL_HANDLE;
+    VkDescriptorPool descriptorPool = VK_NULL_HANDLE;
+    VkCommandPool commandPool = VK_NULL_HANDLE;
+    VkCommandBuffer command = VK_NULL_HANDLE;
+    VkQueue queue = VK_NULL_HANDLE;
+    bool success = false;
+    void* mappedInput = nullptr;
+    void* mappedOutput = nullptr;
+
+    do {
+        VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
+        app.pApplicationName = "DIMM Graphics Compute";
+        app.apiVersion = VK_API_VERSION_1_0;
+        VkInstanceCreateInfo ici{VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO};
+        ici.pApplicationInfo = &app;
+        if (!vkCheck(vkCreateInstance(&ici, nullptr, &instance))) break;
+
+        uint32_t deviceCount = 0;
+        if (!vkCheck(vkEnumeratePhysicalDevices(instance, &deviceCount, nullptr)) || deviceCount == 0) break;
+        std::vector<VkPhysicalDevice> physicals(deviceCount);
+        if (!vkCheck(vkEnumeratePhysicalDevices(instance, &deviceCount, physicals.data()))) break;
+
+        VkPhysicalDevice physical = VK_NULL_HANDLE;
+        uint32_t queueFamily = UINT32_MAX;
+        for (VkPhysicalDevice candidate : physicals) {
+            uint32_t count = 0;
+            vkGetPhysicalDeviceQueueFamilyProperties(candidate, &count, nullptr);
+            std::vector<VkQueueFamilyProperties> families(count);
+            vkGetPhysicalDeviceQueueFamilyProperties(candidate, &count, families.data());
+            for (uint32_t i = 0; i < count; ++i) {
+                if (families[i].queueCount > 0 && (families[i].queueFlags & VK_QUEUE_COMPUTE_BIT)) {
+                    physical = candidate; queueFamily = i; break;
+                }
+            }
+            if (physical != VK_NULL_HANDLE) break;
+        }
+        if (physical == VK_NULL_HANDLE) break;
+
+        VkPhysicalDeviceProperties properties{};
+        vkGetPhysicalDeviceProperties(physical, &properties);
+        if (bytes > properties.limits.maxStorageBufferRange ||
+            static_cast<uint32_t>(width) > properties.limits.maxComputeWorkGroupCount[0] * 16u ||
+            static_cast<uint32_t>(height) > properties.limits.maxComputeWorkGroupCount[1] * 16u) break;
+
+        const float priority = 1.0f;
+        VkDeviceQueueCreateInfo qci{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
+        qci.queueFamilyIndex = queueFamily; qci.queueCount = 1; qci.pQueuePriorities = &priority;
+        VkDeviceCreateInfo dci{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
+        dci.queueCreateInfoCount = 1; dci.pQueueCreateInfos = &qci;
+        if (!vkCheck(vkCreateDevice(physical, &dci, nullptr, &device))) break;
+        vkGetDeviceQueue(device, queueFamily, 0, &queue);
+
+        VkPhysicalDeviceMemoryProperties memoryProperties{};
+        vkGetPhysicalDeviceMemoryProperties(physical, &memoryProperties);
+        uint32_t memoryType = UINT32_MAX;
+        for (uint32_t i = 0; i < memoryProperties.memoryTypeCount; ++i) {
+            const VkMemoryPropertyFlags flags = memoryProperties.memoryTypes[i].propertyFlags;
+            if ((flags & (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)) ==
+                (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)) {
+                memoryType = i; break;
+            }
+        }
+        if (memoryType == UINT32_MAX) break;
+
+        auto makeBuffer = [&](VkBuffer& buffer, VkDeviceMemory& memory, void** mapped) -> bool {
+            VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+            bci.size = bytes; bci.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT; bci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+            if (!vkCheck(vkCreateBuffer(device, &bci, nullptr, &buffer))) return false;
+            VkMemoryRequirements requirements{};
+            vkGetBufferMemoryRequirements(device, buffer, &requirements);
+            VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+            mai.allocationSize = requirements.size; mai.memoryTypeIndex = memoryType;
+            if (!vkCheck(vkAllocateMemory(device, &mai, nullptr, &memory))) return false;
+            if (!vkCheck(vkBindBufferMemory(device, buffer, memory, 0))) return false;
+            return vkCheck(vkMapMemory(device, memory, 0, bytes, 0, mapped));
+        };
+        if (!makeBuffer(inputBuffer, inputMemory, &mappedInput) ||
+            !makeBuffer(outputBuffer, outputMemory, &mappedOutput)) break;
+        std::memcpy(mappedInput, source.data(), static_cast<size_t>(bytes));
+
+        VkShaderModuleCreateInfo smci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+        smci.codeSize = kDimmSharpenShaderSize; smci.pCode = kDimmSharpenShader;
+        if (!vkCheck(vkCreateShaderModule(device, &smci, nullptr, &shader))) break;
+
+        VkDescriptorSetLayoutBinding bindings[2]{};
+        for (uint32_t i = 0; i < 2; ++i) {
+            bindings[i].binding = i; bindings[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+            bindings[i].descriptorCount = 1; bindings[i].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+        }
+        VkDescriptorSetLayoutCreateInfo slci{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+        slci.bindingCount = 2; slci.pBindings = bindings;
+        if (!vkCheck(vkCreateDescriptorSetLayout(device, &slci, nullptr, &setLayout))) break;
+
+        VkPushConstantRange push{};
+        push.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT; push.offset = 0; push.size = 12;
+        VkPipelineLayoutCreateInfo plci{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+        plci.setLayoutCount = 1; plci.pSetLayouts = &setLayout;
+        plci.pushConstantRangeCount = 1; plci.pPushConstantRanges = &push;
+        if (!vkCheck(vkCreatePipelineLayout(device, &plci, nullptr, &pipelineLayout))) break;
+
+        VkPipelineShaderStageCreateInfo stage{VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
+        stage.stage = VK_SHADER_STAGE_COMPUTE_BIT; stage.module = shader; stage.pName = "main";
+        VkComputePipelineCreateInfo cpci{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+        cpci.stage = stage; cpci.layout = pipelineLayout;
+        if (!vkCheck(vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &cpci, nullptr, &pipeline))) break;
+
+        VkDescriptorPoolSize poolSize{VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2};
+        VkDescriptorPoolCreateInfo dpci{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+        dpci.maxSets = 1; dpci.poolSizeCount = 1; dpci.pPoolSizes = &poolSize;
+        if (!vkCheck(vkCreateDescriptorPool(device, &dpci, nullptr, &descriptorPool))) break;
+        VkDescriptorSetAllocateInfo dsai{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+        dsai.descriptorPool = descriptorPool; dsai.descriptorSetCount = 1; dsai.pSetLayouts = &setLayout;
+        VkDescriptorSet descriptorSet = VK_NULL_HANDLE;
+        if (!vkCheck(vkAllocateDescriptorSets(device, &dsai, &descriptorSet))) break;
+        VkDescriptorBufferInfo bufferInfos[2] = {{inputBuffer, 0, bytes}, {outputBuffer, 0, bytes}};
+        VkWriteDescriptorSet writes[2]{};
+        for (uint32_t i = 0; i < 2; ++i) {
+            writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            writes[i].dstSet = descriptorSet; writes[i].dstBinding = i;
+            writes[i].descriptorCount = 1; writes[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+            writes[i].pBufferInfo = &bufferInfos[i];
+        }
+        vkUpdateDescriptorSets(device, 2, writes, 0, nullptr);
+
+        VkCommandPoolCreateInfo cpci2{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
+        cpci2.queueFamilyIndex = queueFamily;
+        if (!vkCheck(vkCreateCommandPool(device, &cpci2, nullptr, &commandPool))) break;
+        VkCommandBufferAllocateInfo cbai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+        cbai.commandPool = commandPool; cbai.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY; cbai.commandBufferCount = 1;
+        if (!vkCheck(vkAllocateCommandBuffers(device, &cbai, &command))) break;
+        VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+        begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        if (!vkCheck(vkBeginCommandBuffer(command, &begin))) break;
+        vkCmdBindPipeline(command, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
+        vkCmdBindDescriptorSets(command, VK_PIPELINE_BIND_POINT_COMPUTE, pipelineLayout, 0, 1, &descriptorSet, 0, nullptr);
+        struct Params { uint32_t width; uint32_t height; float strength; } params{
+            static_cast<uint32_t>(width), static_cast<uint32_t>(height), std::clamp(strength, 0.0f, 1.0f)};
+        vkCmdPushConstants(command, pipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(params), &params);
+        vkCmdDispatch(command, (static_cast<uint32_t>(width) + 15u) / 16u,
+                      (static_cast<uint32_t>(height) + 15u) / 16u, 1);
+        if (!vkCheck(vkEndCommandBuffer(command))) break;
+        VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+        submit.commandBufferCount = 1; submit.pCommandBuffers = &command;
+        if (!vkCheck(vkQueueSubmit(queue, 1, &submit, VK_NULL_HANDLE)) || !vkCheck(vkQueueWaitIdle(queue))) break;
+        output.resize(source.size());
+        std::memcpy(output.data(), mappedOutput, static_cast<size_t>(bytes));
+        success = true;
+    } while (false);
+
+    if (device != VK_NULL_HANDLE) {
+        if (mappedInput) vkUnmapMemory(device, inputMemory);
+        if (mappedOutput) vkUnmapMemory(device, outputMemory);
+        if (commandPool) vkDestroyCommandPool(device, commandPool, nullptr);
+        if (descriptorPool) vkDestroyDescriptorPool(device, descriptorPool, nullptr);
+        if (pipeline) vkDestroyPipeline(device, pipeline, nullptr);
+        if (pipelineLayout) vkDestroyPipelineLayout(device, pipelineLayout, nullptr);
+        if (setLayout) vkDestroyDescriptorSetLayout(device, setLayout, nullptr);
+        if (shader) vkDestroyShaderModule(device, shader, nullptr);
+        if (inputBuffer) vkDestroyBuffer(device, inputBuffer, nullptr);
+        if (outputBuffer) vkDestroyBuffer(device, outputBuffer, nullptr);
+        if (inputMemory) vkFreeMemory(device, inputMemory, nullptr);
+        if (outputMemory) vkFreeMemory(device, outputMemory, nullptr);
+        vkDestroyDevice(device, nullptr);
+    }
+    if (instance) vkDestroyInstance(instance, nullptr);
+    return success;
+}
+
 // Spatial detail reconstruction for DIMM-owned frames only.
 // This is a real CPU reference implementation, not DLSS and not a game injector.
 extern "C" JNIEXPORT jintArray JNICALL
@@ -127,9 +319,15 @@ Java_com_dimm_aigraphics_NativeImageProcessor_nativeSharpenArgb(
     env->GetIntArrayRegion(input, 0, length, source.data());
     if (env->ExceptionCheck()) return nullptr;
 
-    std::vector<jint> output = source;
+    std::vector<jint> output;
+    if (runVulkanSharpen(source, width, height, strength, output)) {
+        setBackend("Vulkan Compute (GPU)");
+    } else {
+        output = source;
+        setBackend("C++ CPU (fallback Vulkan indisponível/falhou)");
+    }
     const float amount = std::clamp(static_cast<float>(strength), 0.0f, 1.0f);
-    if (amount > 0.001f) {
+    if (amount > 0.001f && output.size() == source.size() && gLastBackend.find("CPU") != std::string::npos) {
         auto channel = [](jint pixel, int shift) -> float {
             return static_cast<float>((static_cast<uint32_t>(pixel) >> shift) & 0xFFu);
         };
@@ -169,4 +367,11 @@ Java_com_dimm_aigraphics_NativeImageProcessor_nativeSharpenArgb(
     if (result == nullptr) return nullptr;
     env->SetIntArrayRegion(result, 0, length, output.data());
     return result;
+}
+
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_dimm_aigraphics_NativeImageProcessor_nativeLastBackend(JNIEnv* env, jobject) {
+    std::lock_guard<std::mutex> lock(gBackendMutex);
+    return env->NewStringUTF(gLastBackend.c_str());
 }
