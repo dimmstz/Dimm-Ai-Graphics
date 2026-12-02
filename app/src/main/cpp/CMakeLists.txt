@@ -2,6 +2,7 @@ cmake_minimum_required(VERSION 3.22.1)
 project(dimm_ai_graphics LANGUAGES CXX)
 
 find_program(GLSLANG_VALIDATOR glslangValidator REQUIRED)
+find_program(SPIRV_VAL spirv-val REQUIRED)
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 
 set(SHADER_SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/shaders/sharpen.comp)
@@ -11,6 +12,7 @@ set(SHADER_HEADER ${CMAKE_CURRENT_BINARY_DIR}/generated/sharpen_spv.h)
 add_custom_command(
     OUTPUT ${SHADER_HEADER}
     COMMAND ${GLSLANG_VALIDATOR} --target-env vulkan1.0 -V ${SHADER_SOURCE} -o ${SHADER_SPV}
+    COMMAND ${SPIRV_VAL} --target-env vulkan1.0 ${SHADER_SPV}
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/embed_spirv.py ${SHADER_SPV} ${SHADER_HEADER}
     DEPENDS ${SHADER_SOURCE} ${CMAKE_CURRENT_SOURCE_DIR}/tools/embed_spirv.py
     VERBATIM
