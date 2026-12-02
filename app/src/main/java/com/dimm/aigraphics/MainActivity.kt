@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
@@ -137,7 +138,8 @@ class MainActivity : ComponentActivity() {
                 favorites = favorites,
                 onRefresh = ::refreshApps,
                 onLaunch = ::launchApp,
-                onToggleFavorite = ::toggleFavorite
+                onToggleFavorite = ::toggleFavorite,
+                onOpenGraphicsLab = { startActivity(Intent(this, GraphicsLabActivity::class.java)) }
             )
         }
         refreshApps()
@@ -219,7 +221,8 @@ private fun DimmGraphicsApp(
     favorites: Set<String>,
     onRefresh: () -> Unit,
     onLaunch: (String) -> Unit,
-    onToggleFavorite: (String) -> Unit
+    onToggleFavorite: (String) -> Unit,
+    onOpenGraphicsLab: () -> Unit
 ) {
     var selectedTab by remember { mutableStateOf("Jogos") }
     var query by remember { mutableStateOf("") }
@@ -296,6 +299,17 @@ private fun DimmGraphicsApp(
                             Text(if (gpu.available) "ATIVA" else "N/D", Modifier.padding(horizontal = 10.dp, vertical = 7.dp), color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                         }
                     }
+                }
+
+                Button(
+                    onClick = onOpenGraphicsLab,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF26314A))
+                ) {
+                    Icon(Icons.Filled.AutoFixHigh, contentDescription = null, tint = Cyan)
+                    Spacer(Modifier.width(8.dp))
+                    Text("Abrir DIMM Graphics Lab", color = Color.White, fontWeight = FontWeight.Bold)
                 }
 
                 OutlinedTextField(
