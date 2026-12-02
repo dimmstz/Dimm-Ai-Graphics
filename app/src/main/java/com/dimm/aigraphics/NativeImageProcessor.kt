@@ -17,6 +17,8 @@ object NativeImageProcessor {
      * @param strength sharpening strength in the 0.0..1.0 range
      * @return processed ARGB pixels, or null when dimensions/input are invalid
      */
+    external fun nativeLastBackend(): String
+
     external fun nativeSharpenArgb(
         pixels: IntArray,
         width: Int,
