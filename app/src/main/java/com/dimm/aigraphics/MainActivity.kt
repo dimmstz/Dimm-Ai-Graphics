@@ -294,6 +294,19 @@ private fun DimmGraphicsApp(
                             Text(if (gpu.available) "GPU DETECTADA" else "DIAGNÓSTICO DA GPU", color = Cyan, fontSize = 9.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
                             Text(gpu.name, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             Text("${gpu.vendor} · Vulkan ${gpu.api} · ${deviceInfo}", color = Muted, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                "Compute: ${if (gpu.computeQueue) "disponível" else "não disponível"} · Gráficos: ${if (gpu.graphicsQueue) "disponível" else "não disponível"}",
+                                color = if (gpu.computeQueue) Cyan else Muted,
+                                fontSize = 10.sp
+                            )
+                            Text(
+                                if (gpu.available) "Imagem máx. ${gpu.maxImage2D}px · Grupo compute ${gpu.computeInvocations} invocações · ${gpu.detail}"
+                                else gpu.detail,
+                                color = Muted,
+                                fontSize = 9.sp,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                         Surface(color = if (gpu.available) Color(0xFF173B35) else Color(0xFF48252C), shape = CircleShape) {
                             Text(if (gpu.available) "ATIVA" else "N/D", Modifier.padding(horizontal = 10.dp, vertical = 7.dp), color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold)
