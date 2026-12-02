@@ -175,6 +175,9 @@ static bool runVulkanSharpen(const std::vector<jint>& source, int width, int hei
         VkPhysicalDeviceProperties properties{};
         vkGetPhysicalDeviceProperties(physical, &properties);
         if (bytes > properties.limits.maxStorageBufferRange ||
+            properties.limits.maxComputeWorkGroupSize[0] < 16u ||
+            properties.limits.maxComputeWorkGroupSize[1] < 16u ||
+            properties.limits.maxComputeWorkGroupInvocations < 256u ||
             static_cast<uint32_t>(width) > properties.limits.maxComputeWorkGroupCount[0] * 16u ||
             static_cast<uint32_t>(height) > properties.limits.maxComputeWorkGroupCount[1] * 16u) break;
 
@@ -186,32 +189,45 @@ static bool runVulkanSharpen(const std::vector<jint>& source, int width, int hei
         if (!vkCheck(vkCreateDevice(physical, &dci, nullptr, &device))) break;
         vkGetDeviceQueue(device, queueFamily, 0, &queue);
 
+        VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+        bci.size = bytes;
+        bci.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+        bci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+        if (!vkCheck(vkCreateBuffer(device, &bci, nullptr, &inputBuffer)) ||
+            !vkCheck(vkCreateBuffer(device, &bci, nullptr, &outputBuffer))) break;
+
+        VkMemoryRequirements inputRequirements{}, outputRequirements{};
+        vkGetBufferMemoryRequirements(device, inputBuffer, &inputRequirements);
+        vkGetBufferMemoryRequirements(device, outputBuffer, &outputRequirements);
         VkPhysicalDeviceMemoryProperties memoryProperties{};
         vkGetPhysicalDeviceMemoryProperties(physical, &memoryProperties);
         uint32_t memoryType = UINT32_MAX;
+        const uint32_t compatibleTypes = inputRequirements.memoryTypeBits & outputRequirements.memoryTypeBits;
         for (uint32_t i = 0; i < memoryProperties.memoryTypeCount; ++i) {
             const VkMemoryPropertyFlags flags = memoryProperties.memoryTypes[i].propertyFlags;
-            if ((flags & (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)) ==
-                (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)) {
-                memoryType = i; break;
-            }
+            const bool compatible = (compatibleTypes & (1u << i)) != 0;
+            const bool hostCoherent = (flags & (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                                                VK_MEMORY_PROPERTY_HOST_COHERENT_BIT)) ==
+                                               (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                                                VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+            if (compatible && hostCoherent) { memoryType = i; break; }
         }
         if (memoryType == UINT32_MAX) break;
 
-        auto makeBuffer = [&](VkBuffer& buffer, VkDeviceMemory& memory, void** mapped) -> bool {
-            VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-            bci.size = bytes; bci.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT; bci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-            if (!vkCheck(vkCreateBuffer(device, &bci, nullptr, &buffer))) return false;
-            VkMemoryRequirements requirements{};
-            vkGetBufferMemoryRequirements(device, buffer, &requirements);
-            VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
-            mai.allocationSize = requirements.size; mai.memoryTypeIndex = memoryType;
-            if (!vkCheck(vkAllocateMemory(device, &mai, nullptr, &memory))) return false;
-            if (!vkCheck(vkBindBufferMemory(device, buffer, memory, 0))) return false;
-            return vkCheck(vkMapMemory(device, memory, 0, bytes, 0, mapped));
-        };
-        if (!makeBuffer(inputBuffer, inputMemory, &mappedInput) ||
-            !makeBuffer(outputBuffer, outputMemory, &mappedOutput)) break;
+        VkMemoryAllocateInfo inputAllocation{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+        inputAllocation.allocationSize = inputRequirements.size;
+        inputAllocation.memoryTypeIndex = memoryType;
+        if (!vkCheck(vkAllocateMemory(device, &inputAllocation, nullptr, &inputMemory)) ||
+            !vkCheck(vkBindBufferMemory(device, inputBuffer, inputMemory, 0)) ||
+            !vkCheck(vkMapMemory(device, inputMemory, 0, bytes, 0, &mappedInput))) break;
+
+        VkMemoryAllocateInfo outputAllocation{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+        outputAllocation.allocationSize = outputRequirements.size;
+        outputAllocation.memoryTypeIndex = memoryType;
+        if (!vkCheck(vkAllocateMemory(device, &outputAllocation, nullptr, &outputMemory)) ||
+            !vkCheck(vkBindBufferMemory(device, outputBuffer, outputMemory, 0)) ||
+            !vkCheck(vkMapMemory(device, outputMemory, 0, bytes, 0, &mappedOutput))) break;
+
         std::memcpy(mappedInput, source.data(), static_cast<size_t>(bytes));
 
         VkShaderModuleCreateInfo smci{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
