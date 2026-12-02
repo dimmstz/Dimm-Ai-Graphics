@@ -178,7 +178,7 @@ private fun GraphicsLabScreen(onBack: () -> Unit) {
             Card(colors = CardDefaults.cardColors(containerColor = LabSurface), shape = RoundedCornerShape(18.dp)) {
                 Column(Modifier.fillMaxWidth().padding(15.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text("DESEMPENHO NATIVO", color = Color(0xFF52D6D0), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-                    Text("Benchmark do processador", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    Text("Benchmark do backend gráfico", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
                     Text("Mede o backend real selecionado (Vulkan Compute ou fallback C++) em uma imagem 512 × 512. Não é FPS de jogos.", color = LabMuted, fontSize = 11.sp)
                     Text(benchmarkResult, color = Color.White, fontSize = 12.sp)
                     OutlinedButton(
