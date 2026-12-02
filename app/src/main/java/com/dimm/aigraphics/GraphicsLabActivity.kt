@@ -56,6 +56,7 @@ private fun GraphicsLabScreen(onBack: () -> Unit) {
     var busy by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("Selecione uma imagem para começar.") }
     var elapsedMs by remember { mutableLongStateOf(0L) }
+    var benchmarkResult by remember { mutableStateOf("Benchmark ainda não executado.") }
 
     val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri: Uri? ->
         if (uri != null) {
@@ -173,6 +174,51 @@ private fun GraphicsLabScreen(onBack: () -> Unit) {
             }
 
             if (busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = LabAccent)
+
+            Card(colors = CardDefaults.cardColors(containerColor = LabSurface), shape = RoundedCornerShape(18.dp)) {
+                Column(Modifier.fillMaxWidth().padding(15.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("DESEMPENHO NATIVO", color = Color(0xFF52D6D0), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                    Text("Benchmark do processador", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    Text("Mede o filtro C++ real em uma imagem de teste 512 × 512. Não é uma medição de FPS de jogos nem um teste de desempenho da GPU.", color = LabMuted, fontSize = 11.sp)
+                    Text(benchmarkResult, color = Color.White, fontSize = 12.sp)
+                    OutlinedButton(
+                        onClick = {
+                            busy = true
+                            benchmarkResult = "Executando aquecimento e 5 medições…"
+                            scope.launch {
+                                val result = withContext(Dispatchers.Default) {
+                                    runCatching {
+                                        val width = 512
+                                        val height = 512
+                                        val pixels = IntArray(width * height) { index ->
+                                            val x = index % width
+                                            val y = index / width
+                                            val r = (x * 255 / (width - 1)) and 0xFF
+                                            val g = (y * 255 / (height - 1)) and 0xFF
+                                            val b = ((x xor y) * 255 / (width - 1)) and 0xFF
+                                            (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+                                        }
+                                        repeat(2) { NativeImageProcessor.nativeSharpenArgb(pixels, width, height, 0.45f) ?: error("Falha no aquecimento nativo") }
+                                        val samples = LongArray(5) {
+                                            val start = System.nanoTime()
+                                            NativeImageProcessor.nativeSharpenArgb(pixels, width, height, 0.45f) ?: error("Falha no filtro nativo")
+                                            (System.nanoTime() - start) / 1_000_000L
+                                        }.sorted()
+                                        val median = samples[samples.size / 2].coerceAtLeast(1L)
+                                        val mpix = (width.toDouble() * height / 1_000_000.0) / (median / 1000.0)
+                                        "CPU nativa C++: ${"%.2f".format(java.util.Locale.US, mpix)} MPixels/s · mediana ${median} ms (5 execuções)."
+                                    }
+                                }
+                                benchmarkResult = result.getOrElse { "Benchmark falhou: ${it.message ?: "erro nativo"}" }
+                                busy = false
+                            }
+                        },
+                        enabled = !busy,
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("Executar benchmark") }
+                }
+            }
+
             Text(status, color = LabMuted, fontSize = 12.sp)
 
             original?.let { source ->
