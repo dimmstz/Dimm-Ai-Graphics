@@ -1,0 +1,35 @@
+#version 450
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+layout(set = 0, binding = 0, std430) readonly buffer SourcePixels { uint src[]; };
+layout(set = 0, binding = 1, std430) writeonly buffer OutputPixels { uint dst[]; };
+layout(push_constant) uniform Params { uint width; uint height; float strength; } p;
+float channel(uint pixel, uint shift) { return float((pixel >> shift) & 255u); }
+uint clampByte(float value) { return uint(clamp(value + 0.5, 0.0, 255.0)); }
+void main() {
+    uint x = gl_GlobalInvocationID.x;
+    uint y = gl_GlobalInvocationID.y;
+    if (x >= p.width || y >= p.height) return;
+    uint index = y * p.width + x;
+    uint center = src[index];
+    if (x == 0u || y == 0u || x + 1u >= p.width || y + 1u >= p.height || p.strength <= 0.001) {
+        dst[index] = center;
+        return;
+    }
+    const float weights[9] = float[9](1.0,2.0,1.0,2.0,4.0,2.0,1.0,2.0,1.0);
+    float blurR = 0.0, blurG = 0.0, blurB = 0.0;
+    uint k = 0u;
+    for (int oy = -1; oy <= 1; ++oy) {
+        for (int ox = -1; ox <= 1; ++ox) {
+            uint pixel = src[uint(int(y) + oy) * p.width + uint(int(x) + ox)];
+            float w = weights[k++] / 16.0;
+            blurR += channel(pixel, 16u) * w;
+            blurG += channel(pixel, 8u) * w;
+            blurB += channel(pixel, 0u) * w;
+        }
+    }
+    uint a = (center >> 24u) & 255u;
+    uint r = clampByte(channel(center,16u) + p.strength * (channel(center,16u)-blurR));
+    uint g = clampByte(channel(center,8u) + p.strength * (channel(center,8u)-blurG));
+    uint b = clampByte(channel(center,0u) + p.strength * (channel(center,0u)-blurB));
+    dst[index] = (a << 24u) | (r << 16u) | (g << 8u) | b;
+}
